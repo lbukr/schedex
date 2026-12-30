@@ -1,7 +1,6 @@
 import abc
 import dataclasses as dc
 import datetime as dt
-from typing import Optional
 
 import msgspec
 
@@ -33,37 +32,6 @@ class TaskResult:
     size: int
     sha256: str
     created_at: dt.datetime
-
-
-class TaskResultManager(abc.ABC):
-    """
-    Task result manager.
-    """
-
-    @abc.abstractmethod
-    async def add_result(self, result: TaskResult) -> None:
-        """
-        Creates a new task result or replaces the existing one for the same task.
-
-        :param result: task result to be stored
-        """
-
-    @abc.abstractmethod
-    async def get_result(self, task_id: str) -> Optional[TaskResult]:
-        """
-        Returns a task result by the task identifier.
-
-        :param task_id: task identifier
-        :return: task result or `None` if the task has no result
-        """
-
-    @abc.abstractmethod
-    async def remove_result(self, task_id: str) -> None:
-        """
-        Removes a task result by the task identifier.
-
-        :param task_id: task identifier
-        """
 
 
 class ResultBackend(abc.ABC):

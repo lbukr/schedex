@@ -9,6 +9,7 @@ from typing import Never, Optional, Self
 
 from schedex import guard as grd
 from schedex.eventbus import Event, EventSender
+from schedex.result import TaskResult
 from schedex.storage import StoredJob, StoredTask
 
 logger = logging.getLogger(__name__)
@@ -123,6 +124,14 @@ class TaskLock(Lock, abc.ABC):
     async def wait_unlocked(self) -> None:
         """
         Waits until the lock is unlocked (released or expired).
+        """
+
+    @abc.abstractmethod
+    async def set_result(self, result: TaskResult) -> None:
+        """
+        Sets the task result to be stored on successful completion.
+
+        :param result: task result to be stored
         """
 
 

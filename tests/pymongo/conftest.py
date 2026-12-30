@@ -54,6 +54,7 @@ async def pymongo_database_client(
 
     await database.get_collection(sxpm.TASKS_COLLECTION).drop()
     await database.get_collection(sxpm.JOBS_COLLECTION).drop()
+    await database.get_collection(sxpm.TASK_RESULTS_COLLECTION).drop()
 
 
 @pytest.fixture

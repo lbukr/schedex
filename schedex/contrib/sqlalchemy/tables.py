@@ -115,3 +115,18 @@ class Task(orm.MappedAsDataclass, BaseModel, kw_only=True):
     acquired_until: orm.Mapped[Optional[dt.datetime]] = orm.mapped_column(UniversalDateTime(), index=True, default=None)
     # the tag of executor the task may be executed on
     executor_tag: orm.Mapped[Optional[str]] = orm.mapped_column(sa.String(32), default=None)
+
+
+class TaskResult(orm.MappedAsDataclass, BaseModel, kw_only=True):
+    __tablename__ = "schedex_task_results"
+
+    # task unique identifier the result belongs to
+    task_id: orm.Mapped[str] = orm.mapped_column(sa.String(64), primary_key=True)
+    # task result payload key within the result backend
+    key: orm.Mapped[str] = orm.mapped_column(sa.String(255))
+    # task result payload size in bytes
+    size: orm.Mapped[int] = orm.mapped_column(sa.BigInteger())
+    # task result payload sha256 hex digest
+    sha256: orm.Mapped[str] = orm.mapped_column(sa.String(64))
+    # task result storing timestamp
+    created_at: orm.Mapped[dt.datetime] = orm.mapped_column(UniversalDateTime())

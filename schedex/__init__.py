@@ -24,7 +24,6 @@ from .result import (
     ResultCodec,
     ResultNotFoundError,
     TaskResult,
-    TaskResultManager,
 )
 from .schedule import PeriodicSchedule, Schedule
 from .scheduler import (

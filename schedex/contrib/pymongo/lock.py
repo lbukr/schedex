@@ -15,7 +15,7 @@ from schedex.guard import RetryPolicy
 from schedex.lock import BreakTask, LockFailedError
 
 from . import utils
-from .schema import JOBS_COLLECTION, TASKS_COLLECTION, DocumentType, Job, Task
+from .schema import JOBS_COLLECTION, TASK_RESULTS_COLLECTION, TASKS_COLLECTION, DocumentType, Job, Task, TaskResult
 
 logger = logging.getLogger(__name__)
 
@@ -429,6 +429,7 @@ class PyMongoLeasingTaskLock(sx.EventManagerMixin, sx.LeasingTaskLock):
         self._client = client
         self._dbname = dbname
         self._task = task
+        self._staged_result: Optional[sx.TaskResult] = None
 
     @property
     def task(self) -> sx.StoredTask:
@@ -511,9 +512,33 @@ class PyMongoLeasingTaskLock(sx.EventManagerMixin, sx.LeasingTaskLock):
 
         await self._flush_events()
 
+    async def set_result(self, result: sx.TaskResult) -> None:
+        self._staged_result = result
+
+    def _take_staged_result(self) -> Optional[sx.TaskResult]:
+        result = self._staged_result
+        self._staged_result = None
+        return result
+
     async def succeed(self) -> None:
         async with self._client.start_session() as session:
             async with await session.start_transaction():
+                if (result := self._take_staged_result()) is not None:
+                    results = cast(
+                        pmcol.AsyncCollection[TaskResult],
+                        utils.get_collection(session, self._dbname, TASK_RESULTS_COLLECTION),
+                    )
+                    await results.insert_one(
+                        TaskResult(
+                            task_id=result.task_id,
+                            key=result.key,
+                            size=result.size,
+                            sha256=result.sha256,
+                            created_at=result.created_at,
+                        ),
+                        session=session,
+                    )
+
                 await self._update_and_release(session, status=sx.TaskStatus.Succeeded)
                 self._emit_event(sx.Event(sx.EventKind.TaskSucceeded))
 

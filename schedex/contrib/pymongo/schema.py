@@ -145,6 +145,50 @@ async def create_tasks_schema(database: pmcli.database.AsyncDatabase[DocumentTyp
     )
 
 
+TASK_RESULTS_COLLECTION = "schedex_task_results"
+
+
+class TaskResult(TypedDict):
+    # task unique identifier the result belongs to
+    task_id: str
+    # task result payload key within the result backend
+    key: str
+    # task result payload size in bytes
+    size: int
+    # task result payload sha256 hex digest
+    sha256: str
+    # task result storing timestamp
+    created_at: dt.datetime
+
+
+async def create_task_results_schema(
+    database: pmcli.database.AsyncDatabase[DocumentType], validate: bool = True
+) -> None:
+    collection = database.get_collection(TASK_RESULTS_COLLECTION)
+    session = database.client.start_session()
+
+    try:
+        await database.create_collection(
+            TASK_RESULTS_COLLECTION,
+            session=session,
+            validator=_build_bson_schema(TaskResult) if validate else None,
+            check_exists=True,
+        )
+    except pm.errors.CollectionInvalid:
+        pass
+
+    await collection.create_indexes(
+        [
+            pm.IndexModel(
+                [("task_id", pm.DESCENDING)],
+                unique=True,
+                name="task_id_unique",
+            ),
+        ],
+        session=session,
+    )
+
+
 async def create_schema(database: pmcli.database.AsyncDatabase[DocumentType], validate: bool = True) -> None:
     """
     Creates mongodb database schema.
@@ -155,6 +199,7 @@ async def create_schema(database: pmcli.database.AsyncDatabase[DocumentType], va
 
     await create_jobs_schema(database, validate)
     await create_tasks_schema(database, validate)
+    await create_task_results_schema(database, validate)
 
 
 def _build_bson_schema(doc: type[Any]) -> dict[str, Any]:

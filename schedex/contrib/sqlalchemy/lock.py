@@ -273,6 +273,7 @@ class SqlAlchemySfuTaskLock(sx.EventManagerMixin, sx.TaskLock):
         self._session = session
         self._task = task
         self._released = aio.Event()
+        self._staged_result: Optional[sx.TaskResult] = None
 
     @property
     def task(self) -> sx.StoredTask:
@@ -330,8 +331,27 @@ class SqlAlchemySfuTaskLock(sx.EventManagerMixin, sx.TaskLock):
         await self._release()
         logger.debug("task %s released with error", self._task.id)
 
+    async def set_result(self, result: sx.TaskResult) -> None:
+        self._staged_result = result
+
+    def _take_staged_result(self) -> Optional[sx.TaskResult]:
+        result = self._staged_result
+        self._staged_result = None
+        return result
+
     async def succeed(self) -> None:
         assert not self._released.is_set(), "lock already released"
+
+        if (result := self._take_staged_result()) is not None:
+            await self._session.execute(
+                sa.insert(tables.TaskResult).values(
+                    task_id=result.task_id,
+                    key=result.key,
+                    size=result.size,
+                    sha256=result.sha256,
+                    created_at=result.created_at,
+                )
+            )
 
         await self._session.execute(
             sa.update(tables.Task).values(status=sx.TaskStatus.Succeeded).where(tables.Task.id == self._task.id)
@@ -834,6 +854,7 @@ class SqlAlchemyLeasingTaskLock(sx.EventManagerMixin, sx.LeasingTaskLock):
 
         self._session_maker = session_maker
         self._task = task
+        self._staged_result: Optional[sx.TaskResult] = None
 
     @property
     def task(self) -> sx.StoredTask:
@@ -915,9 +936,27 @@ class SqlAlchemyLeasingTaskLock(sx.EventManagerMixin, sx.LeasingTaskLock):
 
         await self._flush_events()
 
+    async def set_result(self, result: sx.TaskResult) -> None:
+        self._staged_result = result
+
+    def _take_staged_result(self) -> Optional[sx.TaskResult]:
+        result = self._staged_result
+        self._staged_result = None
+        return result
+
     async def succeed(self) -> None:
         async with self._session_maker() as session:
             async with session.begin():
+                if (result := self._take_staged_result()) is not None:
+                    await session.execute(
+                        sa.insert(tables.TaskResult).values(
+                            task_id=result.task_id,
+                            key=result.key,
+                            size=result.size,
+                            sha256=result.sha256,
+                            created_at=result.created_at,
+                        )
+                    )
                 await self._update_and_release(session, status=sx.TaskStatus.Succeeded)
                 self._emit_event(sx.Event(sx.EventKind.TaskSucceeded))
 
