@@ -2,6 +2,7 @@ import asyncio as aio
 import contextlib as cl
 import datetime as dt
 import functools as ft
+import hashlib
 import logging
 import uuid
 from collections import deque
@@ -13,6 +14,7 @@ from schedex.eventbus import Event, EventKind, EventReceiver, EventSender
 from schedex.guard import ErrorGuard, RetryPolicy, exponential_delay
 from schedex.lock import JobLock, LockManager, TaskLock
 from schedex.metadata import metadata_decoder
+from schedex.result import ResultBackend, TaskResult, TaskResultManager
 from schedex.runtime import first, second, select, third
 from schedex.runtime import service as svc
 from schedex.schedule import Schedule
@@ -228,6 +230,8 @@ class WorkerPoolExecutor[StT, JlkT: JobLock, TlkT: TaskLock]:
     :param shutdown_timeout: timeout during which the executor waits for workers to finish before cancelling them
     :param retry_policy: error handling retry policy
     :param cancel_on_lock_expired: cancel a task when lock expires
+    :param result_backend: result backend to store task result payloads; if not set, results are not stored
+    :param result_manager: task result manager to store task result metadata
     """
 
     def __init__(
@@ -245,7 +249,12 @@ class WorkerPoolExecutor[StT, JlkT: JobLock, TlkT: TaskLock]:
         retry_policy: Optional[RetryPolicy] = None,
         worker_id_gen: Optional[Callable[[], str]] = None,
         cancel_on_lock_expired: bool = False,
+        result_backend: Optional[ResultBackend] = None,
+        result_manager: Optional[TaskResultManager] = None,
     ) -> None:
+        if (result_backend is None) != (result_manager is None):
+            raise ValueError("result_backend and result_manager must be provided together")
+
         self._state = state
         self._polling_interval = polling_interval
         self._cancel_on_lock_expired = cancel_on_lock_expired
@@ -259,6 +268,8 @@ class WorkerPoolExecutor[StT, JlkT: JobLock, TlkT: TaskLock]:
         self._task_registry = task_registry
         self._event_sender = event_sender
         self._event_receiver = event_receiver
+        self._result_backend = result_backend
+        self._result_manager = result_manager
 
         wrapped_process_task = self._process_task
         for middleware in reversed(list(middlewares)):
@@ -370,7 +381,38 @@ class WorkerPoolExecutor[StT, JlkT: JobLock, TlkT: TaskLock]:
         logger.debug("processing task '%s'", task.name)
 
         bound_task = task.bound_task_cls.deserialize(context.lock.task.task_args)
-        await task(context, *bound_task.args, **bound_task.kwargs)
+        result = await task(context, *bound_task.args, **bound_task.kwargs)
+        await self._save_result(context, task, result)
+
+    async def _save_result(
+        self,
+        context: Context[StT, TlkT],
+        task: Task[Context[StT, TlkT], Any, Any],
+        result: Any,
+    ) -> None:
+        backend = self._result_backend
+        manager = self._result_manager
+        if backend is None or manager is None or result is None:
+            return
+
+        if task.result_codec is None:
+            logger.warning("task '%s' has no result codec; result is not saved", task.name)
+            return
+
+        data = task.result_codec.encode(result)
+        task_id = context.task.id
+        key = f"tasks/{task_id}/result"
+
+        await backend.put(key, data)
+        await manager.add_result(
+            TaskResult(
+                task_id=task_id,
+                key=key,
+                size=len(data),
+                sha256=hashlib.sha256(data).hexdigest(),
+                created_at=dt.datetime.now(tz=dt.timezone.utc),
+            )
+        )
 
     async def _cancel_task_on_lock_expired(self, task: aio.Task[None], lock: TlkT) -> None:
         with ErrorGuard(self._retry_policy, reset_on_success=True, name="task-canceler") as guard:

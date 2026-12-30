@@ -18,6 +18,14 @@ from .lock import (
     LockManager,
     TaskLock,
 )
+from .result import (
+    JsonResultCodec,
+    ResultBackend,
+    ResultCodec,
+    ResultNotFoundError,
+    TaskResult,
+    TaskResultManager,
+)
 from .schedule import PeriodicSchedule, Schedule
 from .scheduler import (
     Job,
