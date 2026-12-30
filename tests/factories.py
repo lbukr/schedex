@@ -76,6 +76,7 @@ class TaskFactory(pf.factories.DataclassFactory[sx.Task]):
     func = lambda: lambda ctx: None
     name = "test_task"
     bound_task_cls = lambda: JsonSerializableBoundTask
+    result_codec = None
 
 
 class TaskInfoFactory(pf.factories.DataclassFactory[sx.TaskInfo]):

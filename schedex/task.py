@@ -3,13 +3,14 @@ import dataclasses as dc
 import inspect
 import warnings
 from inspect import Parameter
-from typing import Any, Awaitable, Callable, Concatenate, NotRequired, Optional, Protocol, TypedDict
+from typing import Any, Awaitable, Callable, Concatenate, NotRequired, Optional, Protocol, TypedDict, get_type_hints
 
 from schedex.serializer import MsgSpecSerializable
 from schedex.serializer.json import JsonSerializable
 
 from .context import Context
 from .lock import TaskLock
+from .result import JsonResultCodec, ResultCodec
 
 
 class BoundTask(MsgSpecSerializable, abc.ABC):
@@ -88,6 +89,26 @@ def build_json_serializable_bound_task[CtxT, **P, R](
     return FuncBoundTask
 
 
+def build_result_codec(func: Callable[..., Any]) -> Optional[ResultCodec[Any]]:
+    """
+    Builds a result codec from the function return annotation.
+
+    :param func: function to build the result codec for
+    :return: result codec or `None` if the function has no return annotation or it cannot be resolved
+    """
+
+    try:
+        return_annotation = get_type_hints(func).get("return")
+    except (NameError, TypeError) as e:
+        warnings.warn(f"result codec for function '{func.__name__}' cannot be built: {e}", stacklevel=2)
+        return None
+
+    if return_annotation is None or return_annotation is type(None):
+        return None
+
+    return JsonResultCodec(return_annotation)
+
+
 @dc.dataclass(frozen=True)
 class Task[CtxT, **P, R]:
     """
@@ -96,11 +117,13 @@ class Task[CtxT, **P, R]:
     :param func: task function
     :param name: task name
     :param bound_task_cls: bound task class
+    :param result_codec: task result codec
     """
 
     func: Callable[Concatenate[CtxT, P], Awaitable[R]]
     name: str
     bound_task_cls: type[BoundTask]
+    result_codec: Optional[ResultCodec[Any]] = None
 
     async def __call__(self, context: CtxT, *args: P.args, **kwargs: P.kwargs) -> R:
         """
@@ -155,12 +178,14 @@ class TaskRegistry[StT, LkT: TaskLock]:
         self,
         name: Optional[str] = None,
         serializer_builder: Optional[SerializerBuilder[Any]] = None,
+        result_codec: Optional[ResultCodec[Any]] = None,
     ) -> Callable[[Callable[Concatenate[Context[StT, LkT], P], Awaitable[R]]], Task[Context[StT, LkT], P, R]]:
         """
         Adds task to the registry.
 
         :param name: task name
         :param serializer_builder: task serializer builder
+        :param result_codec: task result codec; if not provided, built from the function return annotation
         """
 
         def decorator(
@@ -169,11 +194,12 @@ class TaskRegistry[StT, LkT: TaskLock]:
             task_name = name or func.__name__
             task_serializer_builder = serializer_builder or self._serializer_builder
             bound_task = task_serializer_builder(func)
+            task_result_codec = result_codec or build_result_codec(func)
 
             if task_name in self._tasks:
                 warnings.warn(f"task with name '{task_name}' already registered", stacklevel=1)
 
-            self._tasks[task_name] = task = Task(func, task_name, bound_task)
+            self._tasks[task_name] = task = Task(func, task_name, bound_task, task_result_codec)
             return task
 
         return decorator
